@@ -1,0 +1,69 @@
+{
+  "bluesky_root": "/home/beams10/8IDIUSER/bluesky",
+  "default_plan_file": "scan_8id.py",
+  "visible_plan_files": [
+    "plans/align/scan_8id.py"
+  ],
+  "bluesky_startup": "",
+  "send_import_line": false,
+  "embedded_starter_script": "starter_scripts/bits_8ide.sh",
+  "keep_kernel_on_exit": true,
+  "use_screen": true,
+  "dm_experiment": "",
+  "setup_file": "",
+  "ui_scale": 1.0,
+  "theme": "light",
+  "font_family": "system",
+  "autopilot_enabled": false,
+  "midas_bridge_enabled": false,
+  "queue_backend": "native",
+  "device_search_paths": [
+    "src/id8_common/configs"
+  ],
+  "device_selection": {
+    "motor": {
+      "fl2": false,
+      "fl3": false,
+      "flag4": false,
+      "cam_stage_8idi": false
+    },
+    "area_detector": {
+      "rigaku3M": false
+    }
+  },
+  "device_category_overrides": {
+    "huber": [
+      "motor"
+    ],
+    "sample": [
+      "motor"
+    ],
+    "rheometer": [
+      "motor"
+    ],
+    "detector": [
+      "motor"
+    ],
+    "tetramm1": [
+      "area_detector"
+    ],
+    "tetramm3": [
+      "area_detector"
+    ]
+  },
+  "plan_building_search_paths": [],
+  "suspender_search_paths": [],
+  "switch_to_search_paths": [],
+  "plan_building_blocks": {},
+  "databroker_catalog": "",
+  "databroker_uri": "",
+  "databroker_nexus_dir": "",
+  "viewer_export_fields": {
+    "summary": true,
+    "start_metadata": true,
+    "stop_metadata": true,
+    "notes": true,
+    "file_references": true,
+    "data_preview": false
+  }
+}

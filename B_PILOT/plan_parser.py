@@ -165,20 +165,32 @@ def _literal(node: ast.AST):
             return None
 
 
-def _module_all(tree) -> list[str] | None:
-    """Return the names listed in a module-level ``__all__``, or None if absent.
+# Module-level names that declare a file's plans, in precedence order.
+# ``__bpilot_plans__`` exists for plan files whose *star-import* is load-bearing:
+# an ``__all__`` there would shrink the kernel namespace (everything a
+# ``from <module> import *`` used to hand the console), whereas a name that
+# starts with an underscore is never star-exported, so it can list the GUI's
+# plans without changing what the instrument exports.  Files that don't define
+# it behave exactly as before.
+_PLAN_LIST_NAMES = ("__bpilot_plans__", "__all__")
 
-    MPE plan modules gate their public plan names with an explicit ``__all__``
-    (there is no ``@plan`` decorator).  When present we treat it as the list of
+
+def _module_all(tree) -> list[str] | None:
+    """Return the names a module declares as its plans, or None if it doesn't.
+
+    A module-level ``__bpilot_plans__`` wins; else ``__all__`` -- MPE plan
+    modules gate their public plan names with an explicit ``__all__`` (there is
+    no ``@plan`` decorator).  When either is present we treat it as the list of
     plans; otherwise we fall back to "every top-level generator function".
     """
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == "__all__":
-                    val = _literal(node.value)
-                    if isinstance(val, (list, tuple)):
-                        return [str(x) for x in val]
+    for wanted in _PLAN_LIST_NAMES:
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id == wanted:
+                        val = _literal(node.value)
+                        if isinstance(val, (list, tuple)):
+                            return [str(x) for x in val]
     return None
 
 

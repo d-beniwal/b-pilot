@@ -190,9 +190,52 @@ def _generic_map_for(
     return merged
 
 
-def _scan_yaml_file(path: str) -> dict[str, list[str]]:
-    """{device_name: [axis,...]} from an ``mb_creator``-style ``motors:`` map."""
+def _yaml_class_axes(
+    yaml_path: str, dotted: str, cache: dict[str, dict[str, list[str]]]
+) -> list[str] | None:
+    """Axes of a Guarneri-YAML entry's *class*, read from that class's source.
+
+    A YAML key such as ``id8_common.devices.huber_diffractometer.
+    Huber_Diffractometer`` names a class whose motor ``Component`` attributes
+    (or ``axes = [...]``) are its axes -- the same shapes :func:`_classdef_axes`
+    already recognises in MPE's ``.py`` device files.  The package root isn't
+    configured anywhere, so it is found by walking up from the YAML file until
+    ``<ancestor>/<dotted module path>.py`` exists (``.../src`` for a BITS
+    checkout).  Static ``ast`` read only -- nothing is imported.  ``None`` when
+    the key isn't a dotted class path, the file isn't found (e.g. a third-party
+    class such as ``ophyd.EpicsMotor``), or the class has no discoverable axes.
+    """
+    module, _, cls = dotted.rpartition(".")
+    if not module or not cls:
+        return None
+    rel = os.path.join(*module.split(".")) + ".py"
+    base = os.path.dirname(os.path.abspath(yaml_path))
+    for _ in range(8):  # a few levels is plenty: <root>/src/<pkg>/configs/x.yml
+        candidate = os.path.join(base, rel)
+        if os.path.isfile(candidate):
+            if candidate not in cache:
+                tree = _parse_file(candidate)
+                cache[candidate] = _class_axes_in_file(tree) if tree is not None else {}
+            return cache[candidate].get(cls)
+        parent = os.path.dirname(base)
+        if parent == base:
+            break
+        base = parent
+    return None
+
+
+def _scan_yaml_file(
+    path: str, class_cache: dict[str, dict[str, list[str]]] | None = None
+) -> dict[str, list[str]]:
+    """{device_name: [axis,...]} from a Guarneri YAML file.
+
+    Two shapes: an ``mb_creator``-style ``motors:`` map (its keys are the axes),
+    and -- only for an entry with no ``motors:`` map -- a dotted class path key
+    whose class source declares motor components (:func:`_yaml_class_axes`).
+    """
     import yaml
+    if class_cache is None:
+        class_cache = {}
 
     try:
         with open(path, encoding="utf-8") as fh:
@@ -203,7 +246,7 @@ def _scan_yaml_file(path: str) -> dict[str, list[str]]:
         return {}
 
     result: dict[str, list[str]] = {}
-    for entries in data.values():
+    for creator, entries in data.items():
         if not isinstance(entries, list):
             continue
         for entry in entries:
@@ -213,6 +256,10 @@ def _scan_yaml_file(path: str) -> dict[str, list[str]]:
             motors = entry.get("motors")
             if isinstance(name, str) and isinstance(motors, dict) and motors:
                 result[name] = list(motors.keys())
+            elif isinstance(name, str) and not motors and isinstance(creator, str):
+                axes = _yaml_class_axes(path, creator, class_cache)
+                if axes:
+                    result[name] = list(axes)
     return result
 
 
@@ -239,8 +286,9 @@ def scan(paths: list[str]) -> dict[str, list[str]]:
             axes = merged.get(device.class_name or "")
             if axes:
                 result[device.name] = list(axes)
+    yaml_class_cache: dict[str, dict[str, list[str]]] = {}
     for file_path in _dd._iter_yaml_files(paths):
-        for name, axes in _scan_yaml_file(file_path).items():
+        for name, axes in _scan_yaml_file(file_path, yaml_class_cache).items():
             if name in seen:
                 continue
             seen.add(name)
