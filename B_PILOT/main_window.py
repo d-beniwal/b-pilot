@@ -30,6 +30,11 @@ from .run_controls import RunControlBar
 from .session_log import SessionLogView
 from .switchto_popup import SwitchToButton
 
+try:  # optional TRACE hand-off (trace_proposals.py); never required
+    from .trace_proposals_panel import TraceProposalsWindow
+except Exception:  # noqa: BLE001
+    TraceProposalsWindow = None
+
 # Default work dir (kernel cwd): the Bluesky root, so a launched kernel's
 # ``from instrument.collection import *`` resolves regardless of where the GUI
 # was started from.  Editable in the toolbar.
@@ -204,6 +209,7 @@ class MainWindow(QtWidgets.QMainWindow):
         )
 
         self._build_menu()
+        self._init_trace()
         self.statusBar().showMessage(
             "Pick a Launch mode → Launch IPython, then Run plans."
         )
@@ -359,6 +365,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._act_report.blockSignals(False)
         self.report.load(config.get("beamline"), self.console.experiment)
         self._point_report_sync()
+        self._sync_trace()
         self._set_toolbar_status(notify)
         QtCore.QTimer.singleShot(0, self._refresh_attach_availability)
 
@@ -642,6 +649,13 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self._act_report.toggled.connect(self._on_report_toggled)
 
+        self._act_trace = pym.addAction("TRACE proposals")
+        self._act_trace.setToolTip(
+            "Pending plans proposed by TRACE; load one into the Plan form."
+        )
+        self._act_trace.triggered.connect(self._show_trace)
+        self._act_trace.setVisible(False)
+
         m = self.menuBar().addMenu("&Console")
         self._act_attach = m.addAction("Attach to running kernel…")
         self._act_attach.triggered.connect(self._attach_console)
@@ -652,6 +666,38 @@ class MainWindow(QtWidgets.QMainWindow):
         self._act_shutdown = m.addAction("Shut down kernel")
         self._act_shutdown.setEnabled(False)
         self._act_shutdown.triggered.connect(self._shutdown_kernel)
+
+    # ── TRACE proposals (optional; see trace_proposals.py) ────────────────────
+
+    def _init_trace(self) -> None:
+        """Create the (hidden-unless-enabled) TRACE proposals window. It only
+        loads a proposal into the Plan form on request -- never runs/queues."""
+        self._trace_win = None
+        if TraceProposalsWindow is not None:
+            self._trace_win = TraceProposalsWindow(
+                self.runner, self,
+                log=lambda m: print(m, file=sys.stderr),
+            )
+            self._trace_win.countChanged.connect(self._on_trace_count)
+        self._sync_trace()
+
+    def _sync_trace(self) -> None:
+        on = self._trace_win is not None and bool(config.get("trace_enabled"))
+        self._act_trace.setVisible(on)
+        if on:
+            self._trace_win.start()
+        elif self._trace_win is not None:
+            self._trace_win.stop()
+            self._trace_win.hide()
+
+    def _on_trace_count(self, n: int) -> None:
+        self._act_trace.setText(f"TRACE proposals ({n})" if n else "TRACE proposals")
+
+    def _show_trace(self) -> None:
+        if self._trace_win is not None:
+            self._trace_win.poll()
+            self._trace_win.show()
+            self._trace_win.raise_()
 
     def _open_config(self) -> None:
         """Open the Configuration dialog; apply changes on Save."""

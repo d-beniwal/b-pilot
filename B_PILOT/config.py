@@ -162,6 +162,12 @@ DEFAULTS: dict = {
     # from Configuration -> Appearance. Has no effect if AutoPILOT/ isn't
     # present or its deps aren't installed (autopilot_bridge.AVAILABLE).
     "autopilot_enabled": False,
+    # Optional TRACE hand-off (B_PILOT/trace_proposals.py): watch a directory
+    # of trace-proposal-v1 JSON files and offer them in a "TRACE proposals"
+    # window (Python menu) that can load one into the Plan form. Never runs or
+    # queues anything. Off by default; blank dir -> ~/.trace/proposals/.
+    "trace_enabled": False,
+    "trace_proposals_dir": "",
     # Experiment Report dock (see B_PILOT/report_panel.py) -- the per-experiment
     # lab record that builds itself from the plans that run plus the notes and
     # beamline snapshots the user adds. On by default: it only ever reads

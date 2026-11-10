@@ -17,6 +17,7 @@
   "theme": "light",
   "font_family": "system",
   "autopilot_enabled": false,
+  "trace_enabled": true,
   "midas_bridge_enabled": false,
   "queue_backend": "native",
   "device_search_paths": [
