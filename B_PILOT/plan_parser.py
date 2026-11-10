@@ -194,6 +194,47 @@ def _module_all(tree) -> list[str] | None:
     return None
 
 
+def _module_literal_names(tree, wanted: str) -> list[str] | None:
+    """Names listed in a module-level ``<wanted> = [...]``, or None if absent."""
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == wanted:
+                    val = _literal(node.value)
+                    if isinstance(val, (list, tuple)):
+                        return [str(x) for x in val]
+    return None
+
+
+def _module_python(tree) -> set[str]:
+    """Names a module marks as plain-Python callables (``__bpilot_python__``).
+
+    These are listed in the plan dropdown like plans but flagged ``kind ==
+    "python"``: the GUI sends them as a bare ``fn(...)`` call instead of
+    ``RE(fn(...))``.  Like ``__bpilot_plans__`` the name starts with an
+    underscore, so it is never star-exported.
+    """
+    return set(_module_literal_names(tree, "__bpilot_python__") or [])
+
+
+def _plan_kind(node, name: str, tree) -> str:
+    """``"bluesky"`` (run through ``RE()``, the default) or ``"python"``.
+
+    ``python`` only when the module opts in: the name is in
+    ``__bpilot_python__``, or it is listed in ``__bpilot_plans__`` yet is not a
+    generator (so it cannot be a plan).  Modules using only ``__all__`` or the
+    generator fallback -- every pre-existing profile -- always get ``bluesky``,
+    exactly as before.  The Plan form's "Wrap in RE()" checkbox overrides a
+    wrong guess (e.g. a function that *returns* a plan without ``yield``).
+    """
+    if name in _module_python(tree):
+        return "python"
+    listed = _module_literal_names(tree, "__bpilot_plans__")
+    if listed is not None and name in listed and not _is_generator(node):
+        return "python"
+    return "bluesky"
+
+
 def _is_generator(node) -> bool:
     """True if `node`'s own body contains a ``yield`` / ``yield from``.
 
@@ -376,6 +417,7 @@ def _find_python_plan_specs(filepath: str) -> dict[str, dict]:
         return {}
 
     all_names = _module_all(tree)
+    python_names = _module_python(tree)
 
     specs: dict[str, dict] = {}
     for node in tree.body:  # top-level functions only (skip nested inner() defs)
@@ -386,7 +428,9 @@ def _find_python_plan_specs(filepath: str) -> dict[str, dict]:
         # plan.  Never expose private (_-prefixed) helpers.
         if node.name.startswith("_"):
             continue
-        if all_names is not None:
+        if node.name in python_names:
+            pass  # explicitly marked plain-Python callable: always listed
+        elif all_names is not None:
             if node.name not in all_names:
                 continue
         elif not _is_generator(node):
@@ -433,6 +477,9 @@ def _find_python_plan_specs(filepath: str) -> dict[str, dict]:
             # silent "just falls back to the generic form, indistinguishable from any
             # other undocumented plan."
             "has_varargs": node.args.vararg is not None,
+            # "bluesky" (wrap in RE(), default) or "python" (bare call) -- see
+            # _plan_kind.  Drives the Plan form's "Wrap in RE()" checkbox.
+            "kind": _plan_kind(node, node.name, tree),
         }
     return specs
 
@@ -535,6 +582,7 @@ def find_plan_functions_raw(filepath: str) -> list[dict]:
         return []
 
     all_names = _module_all(tree)
+    python_names = _module_python(tree)
 
     functions: list[dict] = []
     for node in tree.body:
@@ -542,7 +590,9 @@ def find_plan_functions_raw(filepath: str) -> list[dict]:
             continue
         if node.name.startswith("_"):
             continue
-        if all_names is not None:
+        if node.name in python_names:
+            pass  # explicitly marked plain-Python callable: always listed
+        elif all_names is not None:
             if node.name not in all_names:
                 continue
         elif not _is_generator(node):

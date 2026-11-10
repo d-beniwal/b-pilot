@@ -66,8 +66,14 @@ def make_re_line(
     values: dict,
     notes: str = "",
     extra_md: dict | None = None,
+    wrap_re: bool = True,
 ) -> str:
     """Compose the ``RE(plan(...))`` line.
+
+    ``wrap_re=False`` composes the bare call ``plan(...)`` instead, for a plain
+    Python function that is not a Bluesky plan (see ``plan_parser`` ``kind``).
+    There is no run, so ``notes``/``extra_md`` cannot be attached and are
+    dropped; the caller records the note in the report separately.
 
     `extra_md` adds entries to the run's ``md`` alongside `notes` -- used for
     scan-preset provenance (``{'preset': 'tomoscan_sw'}``), since a preset
@@ -90,6 +96,8 @@ def make_re_line(
             rendered = str(val) if isinstance(val, RawCode) else repr(val)
             args.append(f"{spec.name}={rendered}")
         inner = f"{plan_name}({', '.join(args)})"
+    if not wrap_re:
+        return inner
     # Lands in the run's start document (cat[uid].metadata["start"][...]).
     md = {k: v for k, v in (extra_md or {}).items() if v is not None}
     if notes:

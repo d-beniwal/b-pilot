@@ -38,6 +38,8 @@ from .skeleton_widgets import MotorRowsWidget
 # Plan name inside an ``RE(<plan>(...))`` command — mirrors queue_store._RE_PLAN,
 # used to recover a queued command's plan name for `load_from_command`.
 _RE_PLAN = re.compile(r"\bRE\(\s*([A-Za-z_]\w*)\s*\(")
+# A bare ``plan(...)`` call (plain-Python item, no RE wrapper).
+_BARE_CALL = re.compile(r"^\s*([A-Za-z_]\w*)\s*\(")
 
 # *args token-count-per-row for each scan_skeletons.py shape (see
 # plan_parser.SKELETON_SHAPES / skeleton_widgets.py's module docstring) — used
@@ -239,6 +241,13 @@ class PlanRunnerPanel(QtWidgets.QWidget):
         self._cmd_display.setFont(QtGui.QFont(S.MONO_FAMILIES[0]))
         self._cmd_display.textChanged.connect(self._on_cmd_display_edited)
         cmd_card.body.addWidget(self._cmd_display)
+        # Whether the call is wrapped in RE(...). Defaults to the selected
+        # plan's kind (Bluesky plan -> checked; plain Python function ->
+        # unchecked, see plan_parser `kind`); the user can override it.
+        self._wrap_re_cb = QtWidgets.QCheckBox("Wrap in RE()")
+        self._wrap_re_cb.setChecked(True)
+        self._wrap_re_cb.toggled.connect(self._on_wrap_re_toggled)
+        cmd_card.body.addWidget(self._wrap_re_cb)
         vsplit.addWidget(cmd_card)
 
         vsplit.setStretchFactor(0, 1)   # Parameters takes the slack by default
@@ -330,11 +339,44 @@ class PlanRunnerPanel(QtWidgets.QWidget):
                 f"QPushButton:hover{{background:{S.ACCENT_D};}}"
             )
             self._cmd_display.setFocus()
+            self._wrap_re_cb.setEnabled(False)
         else:
+            self._wrap_re_cb.setEnabled(True)
             self._cmd_display.setReadOnly(True)
             self._cmd_display.setStyleSheet("")
             self._edit_btn.setStyleSheet("")
             self._live_validate()  # discard edits, resync from the form
+
+    def _wrap_re(self) -> bool:
+        """True when the composed command should be ``RE(plan(...))``."""
+        return self._wrap_re_cb.isChecked()
+
+    def _set_wrap_re(self, wrap: bool) -> None:
+        """Set the checkbox without triggering a re-render (callers do that)."""
+        self._wrap_re_cb.blockSignals(True)
+        self._wrap_re_cb.setChecked(wrap)
+        self._wrap_re_cb.blockSignals(False)
+        self._sync_wrap_re_tip()
+
+    def _sync_wrap_re_tip(self) -> None:
+        spec = self._plan_specs.get(self._plan_cb.currentText())
+        python = bool(spec) and spec.get("kind", "bluesky") == "python"
+        if python:
+            tip = (
+                "This is a plain Python function, not a Bluesky plan: it is "
+                "called directly in the console (no RunEngine, no run "
+                "document, no notes metadata, no pause/abort). Tick to force "
+                "RE(...) if it actually returns a plan."
+            )
+        else:
+            tip = (
+                "Run through the RunEngine as RE(plan(...)). Untick only for a "
+                "function that is not a Bluesky plan."
+            )
+        self._wrap_re_cb.setToolTip(tip)
+
+    def _on_wrap_re_toggled(self, _checked: bool) -> None:
+        self._live_validate()
 
     def _on_cmd_display_edited(self) -> None:
         if self._editing:
@@ -435,6 +477,12 @@ class PlanRunnerPanel(QtWidgets.QWidget):
         """
         self._force_exit_edit_mode()
         match = _RE_PLAN.search(command or "")
+        wrapped = match is not None
+        if not match:
+            # A plain-Python queue item is a bare ``fn(...)`` call (last line;
+            # the first may be the import line).
+            lines = [ln for ln in (command or "").splitlines() if ln.strip()]
+            match = _BARE_CALL.match(lines[-1]) if lines else None
         if not match:
             self._flash_status("Couldn't find a plan call in that command.")
             return
@@ -444,6 +492,7 @@ class PlanRunnerPanel(QtWidgets.QWidget):
             return
 
         self._plan_cb.setCurrentText(plan_name)  # triggers _on_plan_change
+        self._set_wrap_re(wrapped)  # restore the command's own wrapping
 
         try:
             call = self._find_plan_call(command, plan_name)
@@ -626,6 +675,8 @@ class PlanRunnerPanel(QtWidgets.QWidget):
         module = self._plan_origins.get(plan_name, "")
         fallback = f"from {module}" if module else ""
         skeleton = spec.get("skeleton") if spec else None
+        # Reset the RE() checkbox to this plan's own kind (default: wrapped).
+        self._set_wrap_re(not spec or spec.get("kind", "bluesky") != "python")
         if skeleton:
             # scan_skeletons.py plan (see plan_parser.SKELETON_SHAPES) — routes here
             # even once `documented` is True, since the composite form replaces the
@@ -962,7 +1013,7 @@ class PlanRunnerPanel(QtWidgets.QWidget):
     def _make_re_line(self, plan_name: str, values: dict, notes: str = "") -> str:
         return command_builder.make_re_line(
             self._dispatch_name(), self._current_params, values, notes,
-            extra_md=self._preset_md(),
+            extra_md=self._preset_md(), wrap_re=self._wrap_re(),
         )
 
     def _compose_lines(self) -> tuple[str, str] | tuple[None, None]:
@@ -973,8 +1024,11 @@ class PlanRunnerPanel(QtWidgets.QWidget):
         values, errors = self._parse_params()
         if errors:
             return None, None
-        self._last_area_detectors = midas_bridge.area_detector_devices(
-            self._current_params, values
+        # det_startup and the MIDAS live-view bridge are tied to a RunEngine
+        # run; a bare Python call produces none, so neither is triggered.
+        self._last_area_detectors = (
+            midas_bridge.area_detector_devices(self._current_params, values)
+            if self._wrap_re() else []
         )
         notes = self._notes.toPlainText().strip()
         return (
@@ -1054,6 +1108,11 @@ class PlanRunnerPanel(QtWidgets.QWidget):
                     if notes else ""
                 )
             )
+        elif not self._wrap_re():
+            self._flash_status(
+                "Called in console (no RE)."
+                + (" Note saved to the report only (no run to attach it to)." if notes else "")
+            )
         else:
             self._flash_status(
                 "Sent to console." + (" Notes attached & cleared." if notes else "")
@@ -1070,6 +1129,12 @@ class PlanRunnerPanel(QtWidgets.QWidget):
         # never run (and never be able to fail) for a native-only session,
         # regardless of what shape the target mpe_bluesky checkout's plans
         # happen to be in.
+        if config.get("queue_backend") == "qs" and not self._editing and not self._wrap_re():
+            self._flash_status(
+                "The queue server only runs Bluesky plans — tick 'Wrap in RE()' "
+                "or use the native queue / Run in console for a plain function."
+            )
+            return
         if config.get("queue_backend") == "qs" and not self._editing:
             values, errors = self._parse_params()
             if not errors and values:
@@ -1092,6 +1157,11 @@ class PlanRunnerPanel(QtWidgets.QWidget):
                     " Notes NOT attached — add md={'notes': ...} yourself."
                     if notes else ""
                 )
+            )
+        elif not self._wrap_re():
+            self._flash_status(
+                "Added to queue (plain call, no RE)."
+                + (" Note saved to the report only." if notes else "")
             )
         else:
             self._flash_status("Added to queue." + (" Notes attached." if notes else ""))

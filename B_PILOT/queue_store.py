@@ -99,6 +99,9 @@ def mutate(beamline: str, fn) -> dict:
 _RE_PLAN = re.compile(r"\bRE\(\s*([A-Za-z_]\w*)\s*\(")
 
 
+_BARE_CALL = re.compile(r"^\s*([A-Za-z_]\w*)\s*\(")
+
+
 def _default_name(command: str) -> str:
     """Default queue name = the plan name (not the whole RE command).
 
@@ -111,6 +114,10 @@ def _default_name(command: str) -> str:
         return match.group(1)
     text = (command or "").strip()
     line = text.splitlines()[-1] if text else "plan"
+    # A plain-Python item is a bare ``fn(...)`` call (no RE wrapper).
+    bare = _BARE_CALL.match(line)
+    if bare:
+        return bare.group(1)
     return line if len(line) <= 60 else line[:59] + "…"
 
 

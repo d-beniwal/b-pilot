@@ -2,7 +2,16 @@
   "bluesky_root": "/home/beams10/8IDIUSER/bluesky",
   "default_plan_file": "scan_8id.py",
   "visible_plan_files": [
-    "plans/align/scan_8id.py"
+    "plans/align/scan_8id.py",
+    "plans/acquire/ad_acq.py",
+    "plans/acquire/master_plan.py",
+    "plans/acquire/dual_master_plan.py",
+    "plans/acquire/tetramm_acq.py",
+    "plans/set/shutter_att.py",
+    "plans/set/select_sample.py",
+    "plans/set/select_device.py",
+    "plans/set/qnw_plans.py",
+    "plans/set/auto_filter.py"
   ],
   "bluesky_startup": "",
   "send_import_line": false,
