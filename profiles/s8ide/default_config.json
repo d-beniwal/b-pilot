@@ -1,5 +1,5 @@
 {
-  "bluesky_root": "/home/beams10/8IDIUSER/bluesky",
+  "bluesky_root": "/home/beams10/8IDIUSER/b-pilot/8id-bits",
   "default_plan_file": "scan_8id.py",
   "visible_plan_files": [
     "plans/align/scan_8id.py",
@@ -35,9 +35,6 @@
       "fl3": false,
       "flag4": false,
       "cam_stage_8idi": false
-    },
-    "area_detector": {
-      "rigaku3M": false
     }
   },
   "device_category_overrides": {
@@ -65,7 +62,7 @@
   "switch_to_search_paths": [],
   "plan_building_blocks": {},
   "databroker_catalog": "",
-  "databroker_uri": "",
+  "databroker_uri": "http://albite.xray.aps.anl.gov:8000/api/v1/metadata/raw",
   "databroker_nexus_dir": "",
   "viewer_export_fields": {
     "summary": true,
