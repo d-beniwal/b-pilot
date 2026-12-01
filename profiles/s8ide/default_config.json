@@ -6,6 +6,7 @@
     "plans/acquire/ad_acq.py",
     "plans/acquire/master_plan.py",
     "plans/acquire/dual_master_plan.py",
+    "plans/acquire/dual_acq.py",
     "plans/acquire/tetramm_acq.py",
     "plans/set/shutter_att.py",
     "plans/set/select_sample.py",
