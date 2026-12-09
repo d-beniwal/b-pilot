@@ -168,6 +168,15 @@ DEFAULTS: dict = {
     # queues anything. Off by default; blank dir -> ~/.trace/proposals/.
     "trace_enabled": False,
     "trace_proposals_dir": "",
+    # 8-ID-E experiment config files (B_PILOT/s8ide_files*.py): an editor for
+    # measurement_info.yaml + sample_info.yaml, an "Edit experiment files…"
+    # button on run_measurement_info & co., and a confirmation before such a
+    # batch runs. None = auto: on for the s8ide profile only (an existing
+    # active_config.json never receives new default_config keys, so a False
+    # default would keep it off on the workstation). True/False force it.
+    # Blank dir -> <bluesky_root>/src/user_plans (the kernel's USER_PLAN_DIR).
+    "measurement_files_enabled": None,
+    "measurement_files_dir": "",
     # Experiment Report dock (see B_PILOT/report_panel.py) -- the per-experiment
     # lab record that builds itself from the plans that run plus the notes and
     # beamline snapshots the user adds. On by default: it only ever reads

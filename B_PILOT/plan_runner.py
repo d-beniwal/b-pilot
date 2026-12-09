@@ -78,6 +78,10 @@ class PlanRunnerPanel(QtWidgets.QWidget):
     # idle, native queue not running) and the kernel round trip; see
     # main_window._on_reload_plan_modules / plan_reload.py.
     reloadModulesRequested = QtCore.pyqtSignal()
+    # "Edit experiment files…" clicked (s8ide only; see s8ide_files_dialog.py),
+    # with the selected plan's name. Hidden unless set_file_plans() was given
+    # a set of plan names by the main window.
+    experimentFilesRequested = QtCore.pyqtSignal(str)
 
     def __init__(self, parent=None, *, ribbon=None) -> None:
         """Build the panel and populate the file browser + plan dropdown.
@@ -114,6 +118,8 @@ class PlanRunnerPanel(QtWidgets.QWidget):
         # area_detector device name(s) bound in the most recently *composed*
         # (not hand-edited) command -- see _compose_lines / midas_bridge.py.
         self._last_area_detectors: list = []
+        # Plans that get the "Edit experiment files…" button (s8ide profile).
+        self._file_plans: set[str] = set()
 
         self._build_ui()
         self._populate_file_browser()
@@ -201,6 +207,23 @@ class PlanRunnerPanel(QtWidgets.QWidget):
         self._doc_lbl.setWordWrap(True)
         self._doc_lbl.setStyleSheet(f"color: {S.MUTED};")
         rlay.addWidget(self._doc_lbl)
+
+        # Config-file-driven plans (8-ID-E run_measurement_info etc.): a
+        # button to open the experiment-files editor. Hidden for every other
+        # plan and every other profile -- see set_file_plans().
+        files_row = QtWidgets.QHBoxLayout()
+        self._files_btn = QtWidgets.QPushButton("Edit experiment files…")
+        self._files_btn.setToolTip(
+            "This plan reads measurement_info.yaml + sample_info.yaml. Open them to "
+            "design, check and save the experiment; 'Use in plan form' fills in the paths."
+        )
+        self._files_btn.clicked.connect(
+            lambda: self.experimentFilesRequested.emit(self._plan_cb.currentText())
+        )
+        self._files_btn.setVisible(False)
+        files_row.addWidget(self._files_btn)
+        files_row.addStretch(1)
+        rlay.addLayout(files_row)
 
         # Resizable stack: Parameters / Command / Run notes.  A vertical splitter
         # gives each panel a draggable divider so heights can be adjusted.
@@ -448,6 +471,44 @@ class PlanRunnerPanel(QtWidgets.QWidget):
         """Whether `name` is currently selectable (its source file is checked)."""
         return name in self._plan_list
 
+    # ── Experiment-files hooks (s8ide; see s8ide_files_dialog.py) ─────────────────
+
+    def set_file_plans(self, names) -> None:
+        """Plans that show the "Edit experiment files…" button (empty = none)."""
+        self._file_plans = set(names or ())
+        self._files_btn.setVisible(self._plan_cb.currentText() in self._file_plans)
+
+    def fill_file_params(self, plan_name: str, texts: dict[str, str]) -> bool:
+        """Select `plan_name` (if it isn't already) and set its `code`-dtype
+        parameter fields to the given source texts (e.g. a quoted path).
+        Returns False if the plan isn't selectable."""
+        if not self.has_plan(plan_name):
+            return False
+        if self._plan_cb.currentText() != plan_name:
+            self._plan_cb.setCurrentText(plan_name)   # rebuilds the form
+        for name, text in texts.items():
+            entry = self._param_widgets.get(name)
+            if entry is not None and hasattr(entry[1], "setText"):
+                entry[1].setText(text)
+        self._live_validate()
+        return True
+
+    def file_param_values(self) -> dict[str, str]:
+        """The current form's measurement/sample file fields, when they hold
+        a plain string literal (a path); constants/expressions are skipped."""
+        out: dict[str, str] = {}
+        for name in ("measurement_info_file", "sample_info_file"):
+            entry = self._param_widgets.get(name)
+            if entry is None or not hasattr(entry[1], "text"):
+                continue
+            try:
+                val = ast.literal_eval(entry[1].text().strip())
+            except (ValueError, SyntaxError):
+                continue
+            if isinstance(val, str) and val:
+                out[name] = os.path.expanduser(val)
+        return out
+
     # ── Import from persistent experiment history ────────────────────────────────
 
     def _open_history_search(self) -> None:
@@ -675,6 +736,7 @@ class PlanRunnerPanel(QtWidgets.QWidget):
         module = self._plan_origins.get(plan_name, "")
         fallback = f"from {module}" if module else ""
         skeleton = spec.get("skeleton") if spec else None
+        self._files_btn.setVisible(plan_name in self._file_plans)
         # Reset the RE() checkbox to this plan's own kind (default: wrapped).
         self._set_wrap_re(not spec or spec.get("kind", "bluesky") != "python")
         if skeleton:

@@ -35,6 +35,14 @@ try:  # optional TRACE hand-off (trace_proposals.py); never required
 except Exception:  # noqa: BLE001
     TraceProposalsWindow = None
 
+# 8-ID-E experiment config files (s8ide profile only; s8ide_files_dialog.py).
+from . import s8ide_files
+try:
+    from .s8ide_files_dialog import S8ideFilesDialog, confirm_run as s8ide_confirm_run
+except Exception:  # noqa: BLE001
+    S8ideFilesDialog = None
+    s8ide_confirm_run = None
+
 # Default work dir (kernel cwd): the Bluesky root, so a launched kernel's
 # ``from instrument.collection import *`` resolves regardless of where the GUI
 # was started from.  Editable in the toolbar.
@@ -121,6 +129,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.runner.runRequested.connect(self._on_run)
         self.runner.queueRequested.connect(self._on_queue)
         self.runner.reloadModulesRequested.connect(self._on_reload_plan_modules)
+        self.runner.experimentFilesRequested.connect(self._show_s8ide_files)
         self.console.executing.connect(lambda *_: self._sync_reload_button())
         self.console.executed.connect(lambda *_: self._sync_reload_button())
         self._mode_btn.runRequested.connect(self._on_run)
@@ -210,6 +219,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self._build_menu()
         self._init_trace()
+        self._s8ide_dialog = None
+        self._sync_s8ide_files()
         self.statusBar().showMessage(
             "Pick a Launch mode → Launch IPython, then Run plans."
         )
@@ -366,6 +377,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.report.load(config.get("beamline"), self.console.experiment)
         self._point_report_sync()
         self._sync_trace()
+        self._sync_s8ide_files()
         self._set_toolbar_status(notify)
         QtCore.QTimer.singleShot(0, self._refresh_attach_availability)
 
@@ -497,6 +509,12 @@ class MainWindow(QtWidgets.QMainWindow):
         full command goes with it so `report_builder.attach_notes` can file
         the note under the run it belongs to rather than by bare timestamp.
         """
+        # 8-ID-E: a run_measurement_info(...) batch moves hardware for every
+        # expanded measurement -- show what will run and the pre-check first.
+        if self._s8ide_files_on() and s8ide_confirm_run is not None:
+            if not s8ide_confirm_run(self, command, self._ensure_s8ide_dialog()):
+                self.statusBar().showMessage("Run cancelled.", 5000)
+                return
         detectors = self._sender_area_detectors()
         startup = det_startup_state.build_startup_commands(
             config.get("beamline"), detectors
@@ -656,6 +674,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self._act_trace.triggered.connect(self._show_trace)
         self._act_trace.setVisible(False)
 
+        self._act_s8ide_files = pym.addAction("Experiment files (8-ID-E)…")
+        self._act_s8ide_files.setToolTip(
+            "Design and check measurement_info.yaml + sample_info.yaml for "
+            "run_measurement_info."
+        )
+        self._act_s8ide_files.triggered.connect(lambda: self._show_s8ide_files(""))
+        self._act_s8ide_files.setVisible(False)
+
         m = self.menuBar().addMenu("&Console")
         self._act_attach = m.addAction("Attach to running kernel…")
         self._act_attach.triggered.connect(self._attach_console)
@@ -698,6 +724,33 @@ class MainWindow(QtWidgets.QMainWindow):
             self._trace_win.poll()
             self._trace_win.show()
             self._trace_win.raise_()
+
+    # ── 8-ID-E experiment files (s8ide only; see s8ide_files_dialog.py) ───────
+
+    def _s8ide_files_on(self) -> bool:
+        return S8ideFilesDialog is not None and s8ide_files.enabled(config.get)
+
+    def _sync_s8ide_files(self) -> None:
+        on = self._s8ide_files_on()
+        self._act_s8ide_files.setVisible(on)
+        self.runner.set_file_plans(s8ide_files.FILE_PLANS if on else ())
+        if not on and self._s8ide_dialog is not None:
+            self._s8ide_dialog.close()
+
+    def _ensure_s8ide_dialog(self):
+        if self._s8ide_dialog is None:
+            self._s8ide_dialog = S8ideFilesDialog(self.runner, self.console, self)
+        return self._s8ide_dialog
+
+    def _show_s8ide_files(self, plan_name: str = "") -> None:
+        if not self._s8ide_files_on():
+            return
+        dlg = self._ensure_s8ide_dialog()
+        if plan_name:
+            dlg.preload_from_form()
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
 
     def _open_config(self) -> None:
         """Open the Configuration dialog; apply changes on Save."""

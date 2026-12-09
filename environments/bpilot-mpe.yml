@@ -138,6 +138,10 @@ dependencies:
       - tifffile==2026.3.3
       - toolz==1.1.0
       - PyYAML==6.0.3
+      # comment-preserving YAML edits in the 8-ID-E experiment-files editor
+      # (B_PILOT/s8ide_files.py); optional -- without it the tables are
+      # read-only and only the raw-text tabs edit
+      - ruamel.yaml==0.18.10
 
       # --- APS / MPE instrument utilities extras ----------------------------
       - xraydb==4.5.8
