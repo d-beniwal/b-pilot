@@ -47,15 +47,90 @@ def _item(text: str, editable: bool = True, tip: str = "") -> QtWidgets.QTableWi
     return it
 
 
+def split_list(text: str) -> list[str]:
+    """``"a, b ,c"`` -> ``["a", "b", "c"]`` (empty items dropped)."""
+    return [t.strip() for t in (text or "").split(",") if t.strip()]
+
+
+class _PickListEditor(QtWidgets.QWidget):
+    """Ordered comma-separated list with a drop-down of the names that exist.
+
+    Ticking a name in the drop-down appends it to the end of the list (the
+    order is the run order); unticking removes it. The text stays editable, so
+    a name that is not defined yet can still be typed (the checks flag it).
+    ``choices`` is ``[(value, label), ...]``.
+    """
+
+    def __init__(self, choices, parent=None) -> None:
+        super().__init__(parent)
+        self.setAutoFillBackground(True)
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.edit = QtWidgets.QLineEdit(self)
+        self.edit.setFrame(False)
+        lay.addWidget(self.edit, 1)
+        self.button = QtWidgets.QToolButton(self)
+        self.button.setText("\u25be")
+        self.button.setToolTip("Pick from the defined names (tick = add to the end, untick = remove)")
+        self.button.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.button.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0px; }")
+        lay.addWidget(self.button)
+        self.setFocusProxy(self.edit)
+        self.menu = QtWidgets.QMenu(self)
+        self.button.setMenu(self.menu)
+        self.menu.aboutToShow.connect(self._fill_menu)
+        self._choices = list(choices)
+
+    def _fill_menu(self) -> None:
+        self.menu.clear()
+        current = split_list(self.edit.text())
+        if not self._choices:
+            a = self.menu.addAction("(none defined)")
+            a.setEnabled(False)
+        for value, label in self._choices:
+            a = self.menu.addAction(label)
+            a.setCheckable(True)
+            a.setChecked(value in current)
+            a.toggled.connect(lambda on, v=value: self.toggle(v, on))
+        unknown = [t for t in current if t not in {c[0] for c in self._choices}]
+        if unknown:
+            self.menu.addSeparator()
+            a = self.menu.addAction("not defined: " + ", ".join(unknown))
+            a.setEnabled(False)
+
+    def toggle(self, value: str, on: bool) -> None:
+        items = split_list(self.edit.text())
+        if on and value not in items:
+            items.append(value)
+        elif not on:
+            items = [t for t in items if t != value]
+        self.edit.setText(", ".join(items))
+        self.edit.setFocus()
+
+    def text(self) -> str:
+        return self.edit.text()
+
+    def setText(self, text: str) -> None:  # noqa: N802
+        self.edit.setText(text)
+
+
 class _ComboDelegate(QtWidgets.QStyledItemDelegate):
     """Editable combo for columns with a known vocabulary (detector, mode...).
-    ``options(row, col) -> list[str]`` is asked each time the editor opens."""
+    ``options(row, col) -> list[str]`` is asked each time the editor opens.
+    ``picks(row, col) -> [(value, label)] | None`` turns a column into an
+    ordered multi-pick list (:class:`_PickListEditor`)."""
 
-    def __init__(self, options, parent=None) -> None:
+    def __init__(self, options, parent=None, picks=None) -> None:
         super().__init__(parent)
         self._options = options
+        self._picks = picks
 
     def createEditor(self, parent, option, index):  # noqa: N802
+        choices = self._picks(index.row(), index.column()) if self._picks else None
+        if choices is not None:
+            return _PickListEditor(choices, parent)
         opts = self._options(index.row(), index.column())
         if not opts:
             return super().createEditor(parent, option, index)
@@ -65,13 +140,17 @@ class _ComboDelegate(QtWidgets.QStyledItemDelegate):
         return cb
 
     def setEditorData(self, editor, index):  # noqa: N802
-        if isinstance(editor, QtWidgets.QComboBox):
+        if isinstance(editor, _PickListEditor):
+            editor.setText(index.data(QtCore.Qt.EditRole) or "")
+        elif isinstance(editor, QtWidgets.QComboBox):
             editor.setCurrentText(index.data(QtCore.Qt.EditRole) or "")
         else:
             super().setEditorData(editor, index)
 
     def setModelData(self, editor, model, index):  # noqa: N802
-        if isinstance(editor, QtWidgets.QComboBox):
+        if isinstance(editor, _PickListEditor):
+            model.setData(index, ", ".join(split_list(editor.text())), QtCore.Qt.EditRole)
+        elif isinstance(editor, QtWidgets.QComboBox):
             model.setData(index, editor.currentText(), QtCore.Qt.EditRole)
         else:
             super().setModelData(editor, model, index)
@@ -221,7 +300,7 @@ class S8ideFilesDialog(QtWidgets.QDialog):
         self._protocols.table.itemChanged.connect(self._on_protocol_item)
         self._samples.table.itemChanged.connect(self._on_sample_item)
         self._protocols.table.setItemDelegate(_ComboDelegate(self._protocol_options, self))
-        self._runs.table.setItemDelegate(_ComboDelegate(self._run_options, self))
+        self._runs.table.setItemDelegate(_ComboDelegate(self._run_options, self, picks=self._run_picks))
         self._tabs.addTab(self._runs, "Runs")
         self._tabs.addTab(self._protocols, "Protocols")
         self._tabs.addTab(self._samples, "Samples")
@@ -515,9 +594,10 @@ class S8ideFilesDialog(QtWidgets.QDialog):
                     txt = ", ".join(str(x) for x in v)
                 else:
                     txt = F.cell_text(v)
-                tip = {"samples": "comma-separated sample numbers, e.g. 1, 2, 5",
+                tip = {"samples": "comma-separated sample numbers, e.g. 1, 2, 5 (\u25be picks from the Samples tab)",
                        "sample_range": "first, last (inclusive); replaces samples",
-                       "protocols": "comma-separated protocol names, run in this order",
+                       "protocols": "comma-separated protocol names, run in this order "
+                                    "(\u25be picks from the Protocols tab)",
                        "loop_order": "blank = file default (top-level loop_order)"}.get(key, "")
                 t.setItem(r, c, _item(txt, tip=tip))
         t.resizeColumnsToContents()
@@ -633,6 +713,27 @@ class S8ideFilesDialog(QtWidgets.QDialog):
 
     def _run_options(self, _row: int, col: int) -> list[str]:
         return ["sample_major", "protocol_major"] if F.RUN_COLUMNS[col] == "loop_order" else []
+
+    def _run_picks(self, _row: int, col: int):
+        """Choices for the Runs table's list columns: protocol names from the
+        Protocols tab, sample numbers from the Samples tab. None = plain cell."""
+        key = F.RUN_COLUMNS[col]
+        if key == "protocols":
+            doc = self._docs["measurement"]
+            protos = doc.data.get("protocols") if doc is not None else None   # read-only: no section()
+            names = [str(k) for k in protos] if isinstance(protos, dict) else []
+            return [(n, n) for n in names]
+        if key == "samples":
+            doc = self._docs["sample"]
+            out = []
+            samples = doc.data.get("samples") if doc is not None else None
+            for k, v in (samples.items() if isinstance(samples, dict) else []):
+                m = re.fullmatch(r"sample_(\d+)", str(k))
+                if m:
+                    name = v.get("sample_name", "") if isinstance(v, dict) else ""
+                    out.append((m.group(1), f"{m.group(1)}   {name}".rstrip()))
+            return out
+        return None
 
     # ── applying table edits ─────────────────────────────────────────────
     def _commit(self, which: str) -> None:
