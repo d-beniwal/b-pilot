@@ -72,7 +72,8 @@ class _PickListEditor(QtWidgets.QWidget):
         lay.addWidget(self.edit, 1)
         self.button = QtWidgets.QToolButton(self)
         self.button.setText("\u25be")
-        self.button.setToolTip("Pick from the defined names (tick = add to the end, untick = remove)")
+        self.button.setToolTip("Pick from the defined names: tick = add to the end, untick = remove. "
+                                "The list stays open while you tick; click outside or press Esc to close.")
         self.button.setFocusPolicy(QtCore.Qt.NoFocus)
         self.button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.button.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0px; }")
@@ -81,24 +82,54 @@ class _PickListEditor(QtWidgets.QWidget):
         self.menu = QtWidgets.QMenu(self)
         self.button.setMenu(self.menu)
         self.menu.aboutToShow.connect(self._fill_menu)
+        self.menu.aboutToHide.connect(self._refocus)
+        self.boxes: dict = {}
         self._choices = list(choices)
 
     def _fill_menu(self) -> None:
+        """Rebuild the list each time it opens. Each name is a real QCheckBox in
+        a QWidgetAction, so clicking it does not close the menu (several names
+        can be ticked in one go); click outside or press Esc to close."""
         self.menu.clear()
+        self.boxes = {}
         current = split_list(self.edit.text())
         if not self._choices:
             a = self.menu.addAction("(none defined)")
             a.setEnabled(False)
+        widest = 0
         for value, label in self._choices:
-            a = self.menu.addAction(label)
-            a.setCheckable(True)
-            a.setChecked(value in current)
-            a.toggled.connect(lambda on, v=value: self.toggle(v, on))
+            holder = QtWidgets.QWidget()   # no parent: the QWidgetAction owns it (one owner)
+            hl = QtWidgets.QHBoxLayout(holder)
+            hl.setContentsMargins(S.px(8), S.px(3), S.px(12), S.px(3))
+            cb = QtWidgets.QCheckBox(label, holder)
+            cb.setChecked(value in current)
+            cb.toggled.connect(lambda on, v=value: self.toggle(v, on))
+            hl.addWidget(cb)
+            act = QtWidgets.QWidgetAction(self.menu)
+            act.setDefaultWidget(holder)
+            self.menu.addAction(act)
+            self.boxes[value] = cb
+            widest = max(widest, holder.sizeHint().width())
         unknown = [t for t in current if t not in {c[0] for c in self._choices}]
         if unknown:
             self.menu.addSeparator()
             a = self.menu.addAction("not defined: " + ", ".join(unknown))
             a.setEnabled(False)
+            widest = max(widest, self.menu.fontMetrics().horizontalAdvance(a.text()) + S.px(40))
+        # As wide as the longest entry needs (never truncated), at least the cell's width.
+        self.menu.setMinimumWidth(max(widest + S.px(8), self.width()))
+
+    def _refocus(self) -> None:
+        # Deferred: the menu may be closing because the table is moving on
+        # (editor about to be committed and deleted) -- don't steal focus then.
+        QtCore.QTimer.singleShot(0, self._refocus_now)
+
+    def _refocus_now(self) -> None:
+        try:
+            if self.isVisible() and QtWidgets.QApplication.focusWidget() in (None, self, self.button):
+                self.edit.setFocus()
+        except RuntimeError:   # editor already committed and deleted
+            pass
 
     def toggle(self, value: str, on: bool) -> None:
         items = split_list(self.edit.text())
@@ -107,7 +138,8 @@ class _PickListEditor(QtWidgets.QWidget):
         elif not on:
             items = [t for t in items if t != value]
         self.edit.setText(", ".join(items))
-        self.edit.setFocus()
+        if not self.menu.isVisible():
+            self.edit.setFocus()
 
     def text(self) -> str:
         return self.edit.text()
@@ -222,6 +254,13 @@ class S8ideFilesDialog(QtWidgets.QDialog):
         self._timer.setSingleShot(True)
         self._timer.setInterval(DEBOUNCE_MS)
         self._timer.timeout.connect(self._on_text_settled)
+        # Table edits rebuild the tables on the next event-loop turn, never
+        # inside the item view's commitData (that deletes the open editor
+        # under the view's feet -- a hard crash with composite editors).
+        self._rebuild = QtCore.QTimer(self)
+        self._rebuild.setSingleShot(True)
+        self._rebuild.setInterval(0)
+        self._rebuild.timeout.connect(self._refresh_all)
 
         self._build_ui()
         self.open_files(*self.default_paths())
@@ -742,11 +781,13 @@ class S8ideFilesDialog(QtWidgets.QDialog):
             return
         self._set_text(which, doc.dump())
         self._kernel = None
-        self._refresh_all()
+        self._rebuild.start()
 
     def _fail(self, exc: Exception) -> None:
-        QtWidgets.QMessageBox.warning(self, "Experiment files", str(exc))
-        self._refresh_all()
+        # Deferred like _commit: this can run inside the view's commitData.
+        self._rebuild.start()
+        QtCore.QTimer.singleShot(0, lambda m=str(exc): QtWidgets.QMessageBox.warning(
+            self, "Experiment files", m))
 
     def _on_run_item(self, item: QtWidgets.QTableWidgetItem) -> None:
         doc = self._docs["measurement"]
