@@ -991,45 +991,107 @@ def confirm_run(parent, command: str, editor: S8ideFilesDialog | None = None) ->
         return True
     plan, _schema, meas_path, samp_path = found
     mt, st = F.read_text(meas_path), F.read_text(samp_path)
-    box = QtWidgets.QMessageBox(parent)
-    box.setWindowTitle(f"Run {plan}?")
-    box.setIcon(QtWidgets.QMessageBox.Question)
-    lines = [f"<b>Measurement file:</b> {meas_path}", f"<b>Sample file:</b> {samp_path}"]
+    headline = ""
+    details: list[str] = []
     errors: list[str] = []
     if mt is None or st is None:
         missing = [p for p, t in ((meas_path, mt), (samp_path, st)) if t is None]
         errors.append("cannot read " + ", ".join(missing))
+        headline = "The experiment files could not be read."
     else:
         rep = F.check(mt, st, getattr(editor, "_modes", None))
-        lines.append(f"<b>{len(rep.items)}</b> measurement(s), estimated "
-                     f"<b>{F.fmt_duration(rep.total_s)}</b> of acquisition.")
+        headline = (f"{len(rep.items)} measurement(s), estimated "
+                    f"{F.fmt_duration(rep.total_s)} of acquisition.")
         errors += [str(i) for i in rep.errors]
         if rep.warnings:
-            lines.append(f"{len(rep.warnings)} warning(s) (see the Experiment files window).")
+            details.append(f"{len(rep.warnings)} warning(s); see the Experiment files window.")
     if editor is not None and editor.dirty_for(meas_path, samp_path):
         errors.append("the Experiment files window has UNSAVED edits to these files; "
                       "the kernel will run the version on disk")
-    if errors:
-        shown = errors[:8] + ([f"… and {len(errors) - 8} more"] if len(errors) > 8 else [])
-        lines.append(f"<span style='color:{S.ERROR}'><b>Problems:</b><br>"
-                     + "<br>".join(_esc(e) for e in shown) + "</span>")
-        lines.append("The kernel checks each measurement just before running it, so a "
-                     "problem later in the list stops the batch part-way.")
-    box.setText("<br>".join(lines))
-    run_btn = box.addButton("Run anyway" if errors else "Run", QtWidgets.QMessageBox.AcceptRole)
-    open_btn = box.addButton("Open in editor", QtWidgets.QMessageBox.ActionRole) \
-        if editor is not None else None
-    cancel_btn = box.addButton(QtWidgets.QMessageBox.Cancel)
-    box.setDefaultButton(cancel_btn if errors else run_btn)
-    box.exec_()
-    clicked = box.clickedButton()
-    if open_btn is not None and clicked is open_btn:
+    dlg = _ConfirmRunDialog(parent, f"Run {plan}?", headline, meas_path, samp_path,
+                            details, errors, can_open=editor is not None)
+    choice = _exec_confirm(dlg)
+    if choice == "open" and editor is not None:
         if not editor.is_dirty():
             editor.open_files(meas_path, samp_path)
         editor.show()
         editor.raise_()
         return False
-    return clicked is run_btn
+    return choice == "run"
+
+
+def _exec_confirm(dlg: "_ConfirmRunDialog") -> str:
+    """Show the dialog; returns "run" | "open" | "cancel". (Tests replace this.)"""
+    dlg.exec_()
+    return dlg.choice
+
+
+class _ConfirmRunDialog(QtWidgets.QDialog):
+    """What a run_measurement_info batch will do, before it starts."""
+
+    def __init__(self, parent, title, headline, meas_path, samp_path, details, errors,
+                 can_open=True) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setMinimumWidth(S.px(640))
+        self.choice = "cancel"
+        lay = QtWidgets.QVBoxLayout(self)
+        head = QtWidgets.QLabel(headline)
+        f = head.font()
+        f.setBold(True)
+        f.setPointSizeF(f.pointSizeF() * 1.15)
+        head.setFont(f)
+        head.setWordWrap(True)
+        lay.addWidget(head)
+        files = QtWidgets.QLabel(f"{meas_path}\n{samp_path}")
+        files.setFont(_mono())
+        files.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        files.setStyleSheet(f"color: {S.MUTED};")
+        lay.addWidget(files)
+        for d in details:
+            lbl = QtWidgets.QLabel(d)
+            lbl.setWordWrap(True)
+            lay.addWidget(lbl)
+        if errors:
+            shown = errors[:8] + ([f"… and {len(errors) - 8} more"] if len(errors) > 8 else [])
+            box = QtWidgets.QLabel(f"<b>Problems</b><br>" + "<br>".join(_esc(e) for e in shown))
+            box.setWordWrap(True)
+            box.setTextFormat(QtCore.Qt.RichText)
+            box.setStyleSheet(f"color: {S.ERROR};")
+            lay.addWidget(box)
+            note = QtWidgets.QLabel("The kernel checks each measurement just before running it, "
+                                    "so a problem later in the list stops the batch part-way.")
+            note.setWordWrap(True)
+            lay.addWidget(note)
+        row = QtWidgets.QHBoxLayout()
+        row.addStretch(1)
+        buttons = []
+        if can_open:
+            buttons.append(("Open in editor", "open"))
+        buttons += [("Cancel", "cancel"), ("Run anyway" if errors else "Run", "run")]
+        self.default_choice = "cancel" if errors else "run"
+        for text, choice in buttons:
+            b = QtWidgets.QPushButton(text)
+            b.clicked.connect(lambda _=False, c=choice: self._pick(c))
+            if choice == self.default_choice:
+                b.setDefault(True)
+                b.setAutoDefault(True)
+            else:
+                b.setAutoDefault(False)
+            row.addWidget(b)
+        lay.addLayout(row)
+
+    def showEvent(self, ev) -> None:  # noqa: N802
+        # Top-level dialogs ignore height-for-width, so wrapped labels get clipped.
+        super().showEvent(ev)
+        w = max(self.width(), self.minimumWidth())
+        h = self.layout().totalHeightForWidth(w)
+        if h > self.height():
+            self.resize(w, h)
+
+    def _pick(self, choice: str) -> None:
+        self.choice = choice
+        self.accept() if choice == "run" else self.reject()
 
 
 def _esc(s: str) -> str:
